@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Panda vs Puyo Shooter - Stacking Up</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            background-color: #1a1a1a;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            touch-action: none;
+        }
+        canvas {
+            background: linear-gradient(to bottom, #002200, #004400);
+            border: 4px solid #444;
+            border-radius: 8px;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            max-width: 100vw;
+            max-height: 100vh;
+            touch-action: none;
+        }
+        #ui-layer {
+            position: absolute;
+            pointer-events: none;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+        .overlay {
+            background: rgba(0, 0, 0, 0.85);
+            padding: 2rem;
+            border-radius: 1rem;
+            text-align: center;
+            pointer-events: auto;
+            max-width: 80%;
+        }
+        button {
+            background: #4ade80;
+            color: #000;
+            padding: 0.8rem 2rem;
+            border-radius: 0.5rem;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 1rem;
+            transition: transform 0.1s;
+            font-size: 1.2rem;
+        }
+        button:active { transform: scale(0.95); }
+    </style>
+</head>
+<body>
+
+    <div id="game-container" class="relative flex justify-center items-center">
+        <canvas id="gameCanvas" width="400" height="600"></canvas>
+        <div id="ui-layer">
+            <div id="start-screen" class="overlay">
+                <h1 class="text-3xl font-bold mb-4 text-green-400">PANDA SHOOTER</h1>
+                <p class="mb-2">笹手裏剣でぷよを倒せ！<br>逃した敵はどんどん上に積み上がるぞ！</p>
+                <button onclick="startGame()">冒険をはじめる</button>
+            </div>
+            <div id="game-over-screen" class="overlay hidden">
+                <h2 class="text-4xl font-bold text-red-500 mb-4">GAME OVER</h2>
+                <p id="final-score" class="text-xl mb-4">Score: 0</p>
+                <button onclick="startGame()">もう一度挑戦</button>
+            </div>
+            <div id="win-screen" class="overlay hidden">
+                <h2 class="text-4xl font-bold text-yellow-400 mb-4">VICTORY!</h2>
+                <p class="mb-4">平和な竹林が戻ってきた！</p>
+                <button onclick="startGame()">最初から遊ぶ</button>
+            </div>
+        </div>
+    </div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const startScreen = document.getElementById('start-screen');
+const gameOverScreen = document.getElementById('game-over-screen');
+const winScreen = document.getElementById('win-screen');
+const finalScoreText = document.getElementById('final-score');
+
+// ゲーム状態
+let gameActive = false;
+let score = 0;
+let lives = 3;
+let level = 1;
+let frameCount = 0;
+
+// エンティティ
+let player = { x: 200, y: 500, radius: 20 };
+let bullets = [];
+let enemyBullets = [];
+let enemies = [];
+let stackedEnemies = []; // 停止して積み上がった敵
+let particles = [];
+let boss = null;
+
+const PUYO_COLORS = ['#ff4444', '#44ff44', '#4444ff', '#ffff44', '#ff44ff'];
+
+function initGame() {
+    player = { x: canvas.width / 2, y: canvas.height - 80, radius: 20 };
+    bullets = [];
+    enemyBullets = [];
+    enemies = [];
+    stackedEnemies = [];
+    boss = null;
+    particles = [];
+    score = 0;
+    lives = 3;
+    level = 1;
+    gameActive = true;
+    
+    startScreen.classList.add('hidden');
+    gameOverScreen.classList.add('hidden');
+    winScreen.classList.add('hidden');
+}
+
+function drawPanda(x, y, radius) {
+    ctx.save();
+    ctx.translate(x, y);
+    // 耳
+    ctx.fillStyle = 'black';
+    ctx.beginPath();
+    ctx.arc(-radius * 0.7, -radius * 0.7, radius * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(radius * 0.7, -radius * 0.7, radius * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    // 顔
+    ctx.fillStyle = 'white';
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'black';
+    ctx.stroke();
+    // 模様
+    ctx.fillStyle = 'black';
+    ctx.beginPath(); ctx.ellipse(-radius * 0.4, -radius * 0.1, radius * 0.3, radius * 0.4, 0.2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(radius * 0.4, -radius * 0.1, radius * 0.3, radius * 0.4, -0.2, 0, Math.PI * 2); ctx.fill();
+    // 鼻
+    ctx.beginPath(); ctx.arc(0, radius * 0.2, radius * 0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+}
+
+function drawSasa(x, y, angle) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.fillStyle = '#2d5a27';
+    for(let i=0; i<4; i++) {
+        ctx.rotate(Math.PI / 2);
+        ctx.beginPath(); ctx.ellipse(0, -10, 4, 12, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+}
+
+function drawPuyo(x, y, radius, color, alpha = 1.0) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.stroke();
+    // 目
+    ctx.fillStyle = 'white';
+    ctx.beginPath(); ctx.ellipse(-radius * 0.35, -radius * 0.1, radius * 0.25, radius * 0.3, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(radius * 0.35, -radius * 0.1, radius * 0.25, radius * 0.3, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'black';
+    ctx.beginPath(); ctx.arc(-radius * 0.35, -radius * 0.1, radius * 0.12, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(radius * 0.35, -radius * 0.1, radius * 0.12, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+}
+
+function drawBubble(x, y, radius) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    const grad = ctx.createRadialGradient(-radius*0.3, -radius*0.3, 1, 0, 0, radius);
+    grad.addColorStop(0, 'white');
+    grad.addColorStop(1, 'rgba(173, 216, 230, 0.4)');
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.stroke();
+    ctx.restore();
+}
+
+function createExplosion(x, y, color) {
+    for (let i = 0; i < 8; i++) {
+        particles.push({
+            x: x, y: y,
+            vx: (Math.random() - 0.5) * 6,
+            vy: (Math.random() - 0.5) * 6,
+            life: 1, color: color, size: 2 + Math.random() * 3
+        });
+    }
+}
+
+function update() {
+    if (!gameActive) return;
+    frameCount++;
+
+    // 自機射撃
+    if (frameCount % 12 === 0) {
+        bullets.push({ x: player.x, y: player.y - 10, angle: 0 });
+    }
+
+    // 笹弾の移動
+    for (let i = bullets.length - 1; i >= 0; i--) {
+        bullets[i].y -= 10;
+        bullets[i].angle += 0.2;
+        if (bullets[i].y < -20) bullets.splice(i, 1);
+    }
+
+    // 敵弾の移動
+    for (let i = enemyBullets.length - 1; i >= 0; i--) {
+        const eb = enemyBullets[i];
+        eb.x += eb.vx;
+        eb.y += eb.vy;
+        if (eb.y > canvas.height + 20) {
+            enemyBullets.splice(i, 1);
+            continue;
+        }
+        if (Math.hypot(eb.x - player.x, eb.y - player.y) < player.radius + 5) {
+            handlePlayerHit();
+            enemyBullets.splice(i, 1);
+        }
+    }
+
+    // 降ってくる敵の移動
+    for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        e.y += e.speed;
+
+        // 敵の射撃
+        if (frameCount % 120 === 0 && Math.random() < 0.2) {
+            enemyBullets.push({ x: e.x, y: e.y + e.radius, vx: 0, vy: 4 });
+        }
+
+        // 弾との判定
+        let hit = false;
+        for (let bi = bullets.length - 1; bi >= 0; bi--) {
+            if (Math.hypot(e.x - bullets[bi].x, e.y - bullets[bi].y) < e.radius + 10) {
+                createExplosion(e.x, e.y, e.color);
+                enemies.splice(i, 1);
+                bullets.splice(bi, 1);
+                score += 100;
+                hit = true;
+                break;
+            }
+        }
+        if (hit) continue;
+
+        // 積み上がり判定
+        let shouldStack = false;
+        if (e.y >= canvas.height - e.radius) {
+            e.y = canvas.height - e.radius;
+            shouldStack = true;
+        } else {
+            // 他の積まれている敵との衝突判定
+            for (const s of stackedEnemies) {
+                const dist = Math.hypot(e.x - s.x, e.y - s.y);
+                if (dist < (e.radius + s.radius) * 0.95 && e.y < s.y) {
+                    shouldStack = true;
+                    break;
+                }
+            }
+        }
+
+        if (shouldStack) {
+            stackedEnemies.push(e);
+            enemies.splice(i, 1);
+            continue;
+        }
+
+        // 自機との衝突
+        if (Math.hypot(e.x - player.x, e.y - player.y) < e.radius + player.radius) {
+            handlePlayerHit();
+            enemies.splice(i, 1);
+        }
+    }
+
+    // 積み上がった敵との接触判定
+    for (let i = stackedEnemies.length - 1; i >= 0; i--) {
+        const s = stackedEnemies[i];
+        if (Math.hypot(s.x - player.x, s.y - player.y) < s.radius + player.radius) {
+            handlePlayerHit();
+            createExplosion(s.x, s.y, s.color);
+            stackedEnemies.splice(i, 1);
+        }
+    }
+
+    // ボスの処理 (省略せずに簡略化して維持)
+    if (score >= level * 5000 && !boss) spawnBoss();
+    if (boss) {
+        boss.y = Math.min(boss.y + 1, 100);
+        boss.x += boss.movingRight ? 2 : -2;
+        if (boss.x > canvas.width - boss.radius || boss.x < boss.radius) boss.movingRight = !boss.movingRight;
+        if (frameCount % 60 === 0) enemyBullets.push({ x: boss.x, y: boss.y + boss.radius, vx: 0, vy: 5 });
+        
+        for (let bi = bullets.length - 1; bi >= 0; bi--) {
+            if (Math.hypot(boss.x - bullets[bi].x, boss.y - bullets[bi].y) < boss.radius + 10) {
+                boss.hp--; bullets.splice(bi, 1);
+                if (boss.hp <= 0) { createExplosion(boss.x, boss.y, boss.color); boss = null; score += 2000; level++; }
+            }
+        }
+    }
+
+    // パーティクル
+    for (let i = particles.length - 1; i >= 0; i--) {
+        particles[i].life -= 0.02;
+        if (particles[i].life <= 0) particles.splice(i, 1);
+    }
+
+    if (Math.random() < 0.02 + level * 0.005) {
+        const r = 15 + Math.random() * 10;
+        enemies.push({
+            x: Math.random() * (canvas.width - r * 2) + r,
+            y: -r, radius: r, speed: 2 + level * 0.5,
+            color: PUYO_COLORS[Math.floor(Math.random() * PUYO_COLORS.length)]
+        });
+    }
+}
+
+function handlePlayerHit() {
+    lives--;
+    createExplosion(player.x, player.y, '#000');
+    if (lives <= 0) {
+        gameActive = false;
+        finalScoreText.innerText = `Score: ${score}`;
+        gameOverScreen.classList.remove('hidden');
+    }
+}
+
+function spawnBoss() {
+    boss = { x: canvas.width/2, y: -50, radius: 40, hp: 20 + level * 10, color: 'gold', movingRight: true };
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // 背景
+    ctx.fillStyle = 'rgba(0, 40, 0, 0.4)';
+    for(let i=0; i<5; i++) ctx.fillRect(i*100 + 20, 0, 10, canvas.height);
+
+    bullets.forEach(b => drawSasa(b.x, b.y, b.angle));
+    enemyBullets.forEach(eb => drawBubble(eb.x, eb.y, 8));
+    stackedEnemies.forEach(s => drawPuyo(s.x, s.y, s.radius, s.color, 0.9));
+    enemies.forEach(e => drawPuyo(e.x, e.y, e.radius, e.color));
+    if (boss) drawPuyo(boss.x, boss.y, boss.radius, boss.color);
+    if (lives > 0) drawPanda(player.x, player.y, player.radius);
+
+    particles.forEach(p => {
+        ctx.globalAlpha = p.life; ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x + p.vx, p.y + p.vy, p.size, 0, Math.PI*2); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+
+    // UI
+    ctx.fillStyle = 'white'; ctx.font = 'bold 18px Arial';
+    ctx.fillText(`SCORE: ${score}`, 10, 30);
+    ctx.fillStyle = '#ff4d4d';
+    ctx.fillText(`LIFE: ${'♥'.repeat(Math.max(0, lives))}`, 10, 55);
+}
+
+function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+}
+
+function handleInput(e) {
+    if (!gameActive) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+    const y = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+    player.x = Math.max(player.radius, Math.min(canvas.width - player.radius, x * (canvas.width / rect.width)));
+    player.y = Math.max(player.radius, Math.min(canvas.height - player.radius, y * (canvas.height / rect.height) - 40));
+}
+
+canvas.addEventListener('mousemove', e => { if (e.buttons > 0) handleInput(e); });
+canvas.addEventListener('touchstart', e => { e.preventDefault(); handleInput(e); }, {passive:false});
+canvas.addEventListener('touchmove', e => { e.preventDefault(); handleInput(e); }, {passive:false});
+
+function startGame() { initGame(); }
+loop();
+</script>
+</body>
+</html>
